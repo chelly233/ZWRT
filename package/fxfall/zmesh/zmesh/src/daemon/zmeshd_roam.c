@@ -257,6 +257,21 @@ zmeshd_roam_observe_sta(struct zmeshd_roam_engine *eng,
 	}
 
 	band = parse_band_idx(cli->band);
+	owner_changed = (!zmesh_mac_is_zero(e->owner_al) &&
+			 memcmp(e->owner_al, owner_al, 6U) != 0);
+	/* Prevent dying ghost STA on old AP from hijacking owner_al or overwriting
+	 * capabilities during the post-roam protection window. */
+	if (owner_changed && e->has_rssi && cli->signal_dbm != 0 &&
+	    now_ms >= e->assoc_since_ms && (now_ms - e->assoc_since_ms) < 6000ULL) {
+		int8_t cand_norm = zmesh_sanitize_rssi_dbm((int)cli->signal_dbm,
+							   (int)node_rssi_offset_db);
+		int8_t cur_sm = zmeshd_roam_smoothed_dbm(e);
+		if (cand_norm != ZMESH_RSSI_INVALID && cur_sm != ZMESH_RSSI_INVALID &&
+		    ((cand_norm <= -82 && cur_sm >= -75) || (int)cand_norm + 12 < (int)cur_sm)) {
+			return e;
+		}
+	}
+
 	if (cli->band[0] && band >= 1U)
 		e->cap_flags |= ZMESH_STA_CAP_DUAL_BAND;
 	if (cli->btm_cap_known) {
@@ -272,20 +287,6 @@ zmeshd_roam_observe_sta(struct zmeshd_roam_engine *eng,
 	}
 	if (cli->rrm_capable)
 		e->cap_flags |= ZMESH_STA_CAP_RRM;
-
-	owner_changed = (!zmesh_mac_is_zero(e->owner_al) &&
-			 memcmp(e->owner_al, owner_al, 6U) != 0);
-	/* Prevent dying ghost STA on old AP from hijacking owner_al back during post-roam window */
-	if (owner_changed && e->has_rssi && cli->signal_dbm != 0 &&
-	    now_ms >= e->assoc_since_ms && (now_ms - e->assoc_since_ms) < 6000ULL) {
-		int8_t cand_norm = zmesh_sanitize_rssi_dbm((int)cli->signal_dbm,
-							   (int)node_rssi_offset_db);
-		int8_t cur_sm = zmeshd_roam_smoothed_dbm(e);
-		if (cand_norm != ZMESH_RSSI_INVALID && cur_sm != ZMESH_RSSI_INVALID &&
-		    ((cand_norm <= -82 && cur_sm >= -75) || (int)cand_norm + 12 < (int)cur_sm)) {
-			return e;
-		}
-	}
 	if (owner_changed || zmesh_mac_is_zero(e->owner_al)) {
 		if (owner_changed) {
 			memcpy(e->prev_owner_al, e->owner_al, 6U);

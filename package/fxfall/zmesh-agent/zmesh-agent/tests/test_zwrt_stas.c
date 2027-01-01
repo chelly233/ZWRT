@@ -703,10 +703,40 @@ static __attribute__((noinline)) void check_btm_known_he_wire(void)
 			}
 		}
 
-		/* Verify failed iw refresh clears btm_cap_known as well. */
+		/* While ctrl_new is pinned with bit 27, queries from a different/legacy
+		 * src_mac must not receive reserved bit 6 (0x06 vs 0x46). */
 		if (neg) {
 			struct zmesh_cmdu_writer w;
+			unsigned q;
 
+			(void)snprintf(ubus_js, sizeof(ubus_js),
+				       "{\"clients\":{\"%s\":{\"he\":true,\"extended_capabilities\":[0,0,16]}}}", mac);
+			zput("hostapd.phy0.0-ap0", ubus_js);
+			for (q = 0U; q < 2U; ++q) {
+				uint16_t qt = (q == 0U) ? ZMESH_CMDU_AP_METRICS_QUERY : ZMESH_CMDU_ASSOC_STA_METRICS_Q;
+
+				g_due.sta = 0ULL;
+				zmesh_cmdu_init(&w, req, sizeof(req), qt, (uint16_t)(60U + q),
+						ZMESH_1905_FLAG_LAST_FRAG);
+				assert(zmesh_cmdu_finish(&w, &rlen) == ZMESH_OK);
+				assert(zmesh_agent_handle_cmdu(&ag, ctrl_old, req, rlen,
+							       reply, sizeof(reply), &len) == ZMESH_OK);
+				assert(zmesh_cmdu_parse(reply, len, &hdr, &tlvs) == ZMESH_OK);
+				caps = zmesh_ext_find_sub(&tlvs, ZMESH_EXT_SUB_STA_CAPS, NULL, &plen);
+				assert(caps && plen == 1U && caps[0] == 6U);
+
+				g_due.sta = 0ULL;
+				zmesh_cmdu_init(&w, req, sizeof(req), qt, (uint16_t)(70U + q),
+						ZMESH_1905_FLAG_LAST_FRAG);
+				assert(zmesh_cmdu_finish(&w, &rlen) == ZMESH_OK);
+				assert(zmesh_agent_handle_cmdu(&ag, ctrl_new, req, rlen,
+							       reply, sizeof(reply), &len) == ZMESH_OK);
+				assert(zmesh_cmdu_parse(reply, len, &hdr, &tlvs) == ZMESH_OK);
+				caps = zmesh_ext_find_sub(&tlvs, ZMESH_EXT_SUB_STA_CAPS, NULL, &plen);
+				assert(caps && plen == 1U && caps[0] == (uint8_t)(6U | ZMESH_STA_BTM_KNOWN));
+			}
+
+			/* Verify failed iw refresh clears btm_cap_known as well. */
 			assert(ag.stas[0].btm_cap_known);
 			zput("iw_error", "");
 			g_due.sta = 0ULL;

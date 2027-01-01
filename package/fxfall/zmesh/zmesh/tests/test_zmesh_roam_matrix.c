@@ -1487,7 +1487,76 @@ static void test_btm_capability_known_gate(struct zmeshd_roam_engine *eng)
 	e = zmeshd_roam_observe_sta(eng, g_al[0], 0, &cli, -78, -74, t + 2000ULL);
 	assert(e && (e->cap_flags & ZMESH_STA_CAP_BTM_KNOWN) &&
 	       !(e->cap_flags & ZMESH_STA_CAP_BTM));
-	printf("[PASS] BTM capability known gate: unsupported/soft blocked, supported/unknown/hard/pin allowed\n");
+	/* Late report from the old AP inside the 6 s post-roam guard must not
+	 * clear BTM or pollute RRM on the new AP; same-owner updates apply at once
+	 * and old-AP reports resume normal processing at 6000 ms. */
+	zmeshd_roam_init(eng);
+	memset(&cli, 0, sizeof(cli));
+	memcpy(cli.mac, g_sta, 6U);
+	memcpy(cli.bssid, g_bss[1], 6U);
+	(void)snprintf(cli.conn_type, sizeof(cli.conn_type), "wifi");
+	(void)snprintf(cli.band, sizeof(cli.band), "5G");
+	cli.source_bit = ZMESH_CLI_SRC_1905_METRICS;
+	cli.signal_dbm = -86;
+	cli.btm_cap_known = true;
+	cli.btm_capable = false;
+	cli.rrm_capable = false;
+	e = zmeshd_roam_observe_sta(eng, g_al[0], 0, &cli, -78, -74, t);
+	assert(e && memcmp(e->owner_al, g_al[0], 6U) == 0);
+
+	memcpy(cli.bssid, g_bss[3], 6U);
+	cli.signal_dbm = -60;
+	cli.btm_capable = true;
+	cli.rrm_capable = false;
+	e = zmeshd_roam_observe_sta(eng, g_al[1], 0, &cli, -78, -74, t + 1000ULL);
+	assert(e && memcmp(e->owner_al, g_al[1], 6U) == 0 &&
+	       memcmp(e->bssid, g_bss[3], 6U) == 0 &&
+	       (e->cap_flags & ZMESH_STA_CAP_BTM_KNOWN) != 0U &&
+	       (e->cap_flags & ZMESH_STA_CAP_BTM) != 0U &&
+	       (e->cap_flags & ZMESH_STA_CAP_RRM) == 0U);
+
+	/* +500 ms: stale old-AP report rejected before cap_flags update. */
+	memcpy(cli.bssid, g_bss[1], 6U);
+	cli.signal_dbm = -86;
+	cli.btm_capable = false;
+	cli.rrm_capable = true;
+	e = zmeshd_roam_observe_sta(eng, g_al[0], 0, &cli, -78, -74, t + 1500ULL);
+	assert(e && memcmp(e->owner_al, g_al[1], 6U) == 0 &&
+	       memcmp(e->bssid, g_bss[3], 6U) == 0 &&
+	       zmeshd_roam_smoothed_dbm(e) == -60 &&
+	       (e->cap_flags & ZMESH_STA_CAP_BTM_KNOWN) != 0U &&
+	       (e->cap_flags & ZMESH_STA_CAP_BTM) != 0U &&
+	       (e->cap_flags & ZMESH_STA_CAP_RRM) == 0U);
+
+	/* +1000 ms: same owner updates capability immediately. */
+	memcpy(cli.bssid, g_bss[3], 6U);
+	cli.signal_dbm = -60;
+	cli.btm_capable = false;
+	cli.rrm_capable = false;
+	e = zmeshd_roam_observe_sta(eng, g_al[1], 0, &cli, -78, -74, t + 2000ULL);
+	assert(e && (e->cap_flags & ZMESH_STA_CAP_BTM_KNOWN) != 0U &&
+	       (e->cap_flags & ZMESH_STA_CAP_BTM) == 0U);
+	cli.btm_capable = true;
+	e = zmeshd_roam_observe_sta(eng, g_al[1], 0, &cli, -78, -74, t + 2100ULL);
+	assert(e && (e->cap_flags & ZMESH_STA_CAP_BTM) != 0U);
+
+	/* +5999 ms: still rejected. */
+	memcpy(cli.bssid, g_bss[1], 6U);
+	cli.signal_dbm = -86;
+	cli.btm_capable = false;
+	cli.rrm_capable = true;
+	e = zmeshd_roam_observe_sta(eng, g_al[0], 0, &cli, -78, -74, t + 6999ULL);
+	assert(e && memcmp(e->owner_al, g_al[1], 6U) == 0 &&
+	       (e->cap_flags & ZMESH_STA_CAP_BTM) != 0U &&
+	       (e->cap_flags & ZMESH_STA_CAP_RRM) == 0U);
+
+	/* +6000 ms: protection window elapsed, old AP accepted and caps updated. */
+	e = zmeshd_roam_observe_sta(eng, g_al[0], 0, &cli, -78, -74, t + 7000ULL);
+	assert(e && memcmp(e->owner_al, g_al[0], 6U) == 0 &&
+	       (e->cap_flags & ZMESH_STA_CAP_BTM_KNOWN) != 0U &&
+	       (e->cap_flags & ZMESH_STA_CAP_BTM) == 0U &&
+	       (e->cap_flags & ZMESH_STA_CAP_RRM) != 0U);
+	printf("[PASS] BTM capability known gate: unsupported/soft blocked, supported/unknown/hard/pin allowed, stale-AP guard preserves cap_flags\n");
 }
 
 static void test_anti_pingpong_and_662e1e4_hardening(struct zmeshd_roam_engine *eng)

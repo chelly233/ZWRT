@@ -1870,7 +1870,9 @@ zmesh_err_t zmesh_agent_handle_cmdu(struct zmesh_agent_ctx *ag,
 		rc = zmesh_1905_build_ap_metrics_resp_ex(
 			reply_buf, reply_cap, reply_len, hdr.mid, ag->radios, ag->radio_count,
 			ag->stas, ag->sta_count,
-			(ag->controller_ext_caps & ZMESH_EXT_CAP_STA_BTM_KNOWN) != 0U ?
+			(src_mac && ag->controller_pinned &&
+			 memcmp(src_mac, ag->controller_mac, 6U) == 0 &&
+			 (ag->controller_ext_caps & ZMESH_EXT_CAP_STA_BTM_KNOWN) != 0U) ?
 				ZMESH_STA_BTM_KNOWN : 0U);
 		if (rc == ZMESH_OK)
 			ag->tx_frames++;
@@ -1893,7 +1895,9 @@ zmesh_err_t zmesh_agent_handle_cmdu(struct zmesh_agent_ctx *ag,
 		(void)zmesh_agent_refresh_telemetry(ag);
 		rc = zmesh_1905_build_sta_metrics_resp_ex(
 			reply_buf, reply_cap, reply_len, hdr.mid, ag->stas, ag->sta_count, filter,
-			(ag->controller_ext_caps & ZMESH_EXT_CAP_STA_BTM_KNOWN) != 0U ?
+			(src_mac && ag->controller_pinned &&
+			 memcmp(src_mac, ag->controller_mac, 6U) == 0 &&
+			 (ag->controller_ext_caps & ZMESH_EXT_CAP_STA_BTM_KNOWN) != 0U) ?
 				ZMESH_STA_BTM_KNOWN : 0U);
 		if (rc == ZMESH_OK)
 			ag->tx_frames++;
