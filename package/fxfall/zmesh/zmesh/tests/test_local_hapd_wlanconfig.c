@@ -51,6 +51,7 @@ static void test_he160_and_fields_preserved(void)
 	set_client(&c[0], 0x01U);
 	c[0].btm_capable = true;
 	c[0].rrm_capable = false;
+	c[0].ft_capable = true;
 	set_client(&c[1], 0x02U);
 	c[1].btm_capable = false;
 	c[1].rrm_capable = false;
@@ -65,7 +66,7 @@ static void test_he160_and_fields_preserved(void)
 	assert(c[1].tx_mbps == 2882U && c[1].rx_mbps == 2161U);
 
 	/* Capabilities parsed from hostapd and Wi-Fi generation must survive */
-	assert(c[0].btm_capable && c[0].rrm_capable);
+	assert(c[0].btm_capable && c[0].rrm_capable && c[0].ft_capable);
 	assert(!c[1].btm_capable);
 	assert(c[0].rrm_capable && c[1].rrm_capable);
 	assert(strcmp(c[0].phy_mode, "11be") == 0);

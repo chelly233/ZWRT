@@ -53,6 +53,7 @@ struct zmeshd_hapd_vap {
 	bool     attached;
 	bool     is_twin;
 	char     ifname[16];
+	char     parent_dev[32];
 	int      cmd_fd;
 	int      ev_fd;
 	char     cmd_sock_path[108];

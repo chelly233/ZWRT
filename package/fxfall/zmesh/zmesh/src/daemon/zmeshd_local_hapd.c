@@ -349,6 +349,30 @@ static void scan_vap_sockets(struct zmeshd_local_hapd *lh, const char *dir_path)
 						 sizeof(v->ev_sock_path));
 		v->active = true;
 		(void)snprintf(v->ifname, sizeof(v->ifname), "%.15s", de->d_name);
+		{
+			const char *base = strrchr(dir_path, '/');
+
+			base = base ? base + 1 : dir_path;
+			if (strncmp(base, "hostapd-", 8U) == 0 && base[8] != '\0') {
+				(void)snprintf(v->parent_dev, sizeof(v->parent_dev), "%.31s", base + 8U);
+			} else {
+				char sysp[96];
+				FILE *pf;
+
+				(void)snprintf(sysp, sizeof(sysp), "/sys/class/net/%.15s/parent", v->ifname);
+				pf = fopen(sysp, "r");
+				if (pf) {
+					if (fgets(v->parent_dev, (int)sizeof(v->parent_dev), pf)) {
+						size_t pl = strlen(v->parent_dev);
+
+						while (pl > 0U && (v->parent_dev[pl - 1U] == '\n' ||
+								   v->parent_dev[pl - 1U] == '\r'))
+							v->parent_dev[--pl] = '\0';
+					}
+					(void)fclose(pf);
+				}
+			}
+		}
 		if (free_slot + 1U > lh->radio_count)
 			lh->radio_count = (uint8_t)(free_slot + 1U);
 	}
@@ -575,6 +599,28 @@ static void poll_one_vap_status(struct zmeshd_local_hapd *lh, size_t slot)
 		       (unsigned)r->bw_mhz);
 }
 
+static bool parse_akm_is_ft(const char *val)
+{
+	unsigned long sel;
+	char *endp = NULL;
+
+	if (!val)
+		return false;
+	while (*val == ' ' || *val == '\t')
+		val++;
+	if (strncasecmp(val, "00-0f-ac-", 9U) != 0)
+		return false;
+	val += 9U;
+	if (!isdigit((unsigned char)*val))
+		return false;
+	sel = strtoul(val, &endp, 10);
+	if (!endp || (*endp != '\0' && *endp != '\r' && *endp != '\n' &&
+		      *endp != ' ' && *endp != '\t'))
+		return false;
+	return (sel == 3UL || sel == 4UL || sel == 9UL || sel == 13UL ||
+		sel == 19UL || sel == 22UL || sel == 23UL);
+}
+
 static bool parse_ext_capab_btm(const char *hex)
 {
 	/* IEEE 802.11 Extended Capabilities octet 3 (0-indexed byte 2) bit 3 (0x08) = BSS Transition */
@@ -644,6 +690,8 @@ static bool parse_one_sta_block(const struct zmesh_radio_ir *r,
 			cli_out->btm_capable = parse_ext_capab_btm(line + 10U);
 		} else if (strncmp(line, "rrm_caps=", 9U) == 0) {
 			cli_out->rrm_capable = true;
+		} else if (strncmp(line, "AKMSuiteSelector=", 17U) == 0) {
+			cli_out->ft_capable = parse_akm_is_ft(line + 17U);
 		}
 	}
 	return true;
