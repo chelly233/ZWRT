@@ -3059,6 +3059,8 @@ static zmesh_err_t qwrt_confirm_2pc(uint32_t tx_id, char *log_buf, size_t log_sz
 static zmesh_err_t qwrt_rollback(uint32_t tx_id, char *log_buf, size_t log_sz);
 static void mark_tx_uci_changed(void);
 static zmesh_err_t qwrt_apply_intent_radio_cfg(const struct zmesh_intent_ir *intent,
+					       const struct zmesh_radio_ir *radios,
+					       size_t rcnt,
 					       char *log_buf, size_t log_sz);
 
 /*
@@ -3075,8 +3077,24 @@ static zmesh_err_t apply_failed(uint32_t tx_id, size_t updated)
 	return ZMESH_ERR_IO;
 }
 
-/* True when radio_cfg explicitly asks to bring up a radio that currently has
- * no VAP/ifname (e.g. RA74 2.4G wifi0 disabled by UCI). */
+static bool radio_cfg_wants_disabled(const struct zmesh_intent_ir *intent, uint8_t band)
+{
+	size_t k;
+
+	if (!intent || !intent->radio_cfg.present)
+		return false;
+	for (k = 0U; k < intent->radio_cfg.count && k < ZMESH_MAX_RADIO_CFG; ++k) {
+		const struct zmesh_radio_cfg_ir *rc = &intent->radio_cfg.r[k];
+
+		if (rc->band == band && (rc->set & ZMESH_SET_DISABLED) != 0U && rc->disabled)
+			return true;
+	}
+	return false;
+}
+
+/* True when radio_cfg asks (explicitly with disabled=0, or implicitly per
+ * upstream ZWRT semantics by omitting ZMESH_SET_DISABLED while present=true)
+ * to bring up a radio that currently has no VAP/ifname. */
 static bool intent_enables_disabled_radio(const struct zmesh_intent_ir *intent,
 					  const struct zmesh_radio_ir *radios,
 					  size_t rcnt)
@@ -3094,6 +3112,14 @@ static bool intent_enables_disabled_radio(const struct zmesh_intent_ir *intent,
 			if (radios[i].band == rc->band && (radios[i].disabled || !radios[i].ifname[0]))
 				return true;
 		}
+	}
+	for (i = 0U; i < rcnt; ++i) {
+		if (radios[i].aux_iot || radios[i].band > 2U)
+			continue;
+		if ((radios[i].disabled || !radios[i].ifname[0]) &&
+		    (intent_bands(intent) & (1U << radios[i].band)) != 0U &&
+		    !radio_cfg_wants_disabled(intent, radios[i].band))
+			return true;
 	}
 	return false;
 }
@@ -3125,7 +3151,8 @@ qwrt_reapply_enabled_radios(const struct zmesh_intent_ir *intent, uint8_t akm,
 		if (old_radios[j].aux_iot || old_radios[j].band > 2U)
 			continue;
 		if ((old_radios[j].disabled || !old_radios[j].ifname[0]) &&
-		    (intent_bands(intent) & (1U << old_radios[j].band)) != 0U)
+		    (intent_bands(intent) & (1U << old_radios[j].band)) != 0U &&
+		    !radio_cfg_wants_disabled(intent, old_radios[j].band))
 			want |= (uint8_t)(1U << old_radios[j].band);
 	}
 	if (want == 0U)
@@ -3399,7 +3426,7 @@ static zmesh_err_t qwrt_apply_intent(const struct zmesh_intent_ir *intent,
 		uint8_t pending_bands = 0U;
 
 		if (intent->radio_cfg.present) {
-			zmesh_err_t rrc = qwrt_apply_intent_radio_cfg(intent, log_buf, log_sz);
+			zmesh_err_t rrc = qwrt_apply_intent_radio_cfg(intent, radios, rcnt, log_buf, log_sz);
 
 			if (rrc != ZMESH_OK)
 				return apply_failed(tx_id, updated + 1U);
@@ -3836,6 +3863,12 @@ static zmesh_err_t qwrt_flush_sta(const uint8_t sta_mac[6], const char *old_ifna
 						g_qwrt.stdout_scratch,
 						sizeof(g_qwrt.stdout_scratch));
 		}
+		if (!is_mtk_dialect(dialect) && g_qwrt.query_bi.has_cfg80211tool) {
+			const char *const a_kick[] = {
+				"cfg80211tool", ifname_buf, "kickmac", mac_s, NULL
+			};
+			(void)qwrt_exec_argv(a_kick, 1000U, NULL, 0U, NULL);
+		}
 
 		if (is_mtk_dialect(dialect) || g_qwrt.query_bi.has_mtk_hnat) {
 			const char *ctl = (dialect == ZMESH_DIALECT_MTWIFI_LOGAN) ?
@@ -4067,6 +4100,7 @@ static bool qwrt_ext_capab_hex_btm(const char *hex)
  * associated STA has no ext_capab (no Element 127), keep wifi_gen/rrm_capable
  * and report BTM clear; only clear all caps when the hostapd query failed.
  */
+
 static ZMESH_NOINLINE void qwrt_hapd_attach_sta_caps(const struct zmesh_radio_ir *r,
 						     struct zmesh_sta_metric_ir *stas,
 						     size_t count)
@@ -5711,10 +5745,13 @@ qwrt_apply_radio_cfg(uint8_t band, uint8_t channel, int8_t txpower_dbm,
 
 static ZMESH_NOINLINE zmesh_err_t
 qwrt_apply_intent_radio_cfg(const struct zmesh_intent_ir *intent,
+			    const struct zmesh_radio_ir *radios,
+			    size_t rcnt,
 			    char *log_buf, size_t log_sz)
 {
-	size_t k;
-	char lbuf[128];
+	size_t k, i;
+	uint8_t handled_dis_bands = 0U;
+	char lbuf[128] = "";
 
 	if (!intent || !intent->radio_cfg.present)
 		return ZMESH_OK;
@@ -5767,6 +5804,7 @@ qwrt_apply_intent_radio_cfg(const struct zmesh_intent_ir *intent,
 		if (rc->set & ZMESH_SET_DISABLED) {
 			cfg.mask |= ZMESH_EXT_RCFG_HAS_DISABLED;
 			cfg.disabled = rc->disabled ? 1U : 0U;
+			handled_dis_bands |= (uint8_t)(1U << rc->band);
 		}
 		if (!cfg.mask)
 			continue;
@@ -5777,6 +5815,35 @@ qwrt_apply_intent_radio_cfg(const struct zmesh_intent_ir *intent,
 				(void)snprintf(log_buf, log_sz,
 					       "radio_cfg band %u failed: %s",
 					       (unsigned)rc->band,
+					       lbuf[0] ? lbuf : "error");
+			return rc2;
+		}
+	}
+	/* Upstream ZWRT omits ZMESH_SET_DISABLED to mean enabled (disabled=0). */
+	for (i = 0U; radios && i < rcnt; ++i) {
+		struct zmesh_ext_radio_cfg_msg cfg;
+		zmesh_err_t rc2;
+
+		if (radios[i].aux_iot || radios[i].band > 2U)
+			continue;
+		if (!radios[i].disabled && radios[i].ifname[0])
+			continue;
+		if ((intent_bands(intent) & (1U << radios[i].band)) == 0U ||
+		    (handled_dis_bands & (1U << radios[i].band)) != 0U ||
+		    radio_cfg_wants_disabled(intent, radios[i].band))
+			continue;
+		handled_dis_bands |= (uint8_t)(1U << radios[i].band);
+		memset(&cfg, 0, sizeof(cfg));
+		cfg.band_bit = radios[i].band;
+		cfg.mask = ZMESH_EXT_RCFG_HAS_DISABLED;
+		cfg.disabled = 0U;
+		lbuf[0] = '\0';
+		rc2 = qwrt_apply_ext_radio_cfg(&cfg, lbuf, sizeof(lbuf));
+		if (rc2 != ZMESH_OK) {
+			if (log_buf && log_sz > 0U)
+				(void)snprintf(log_buf, log_sz,
+					       "radio_cfg enable band %u failed: %s",
+					       (unsigned)radios[i].band,
 					       lbuf[0] ? lbuf : "error");
 			return rc2;
 		}

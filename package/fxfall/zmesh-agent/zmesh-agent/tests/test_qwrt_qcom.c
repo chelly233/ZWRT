@@ -28,6 +28,10 @@
 #include "zmesh_backend_qwrt.h"
 
 #include <assert.h>
+#include <poll.h>
+#include <pthread.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -894,8 +898,125 @@ static void test_review_radio_cfg_re_enable_and_2pc(void)
 	assert(strstr(cmds, "uci commit wireless") != NULL);
 	assert(read_rel_static("/tmp/zmesh-agent/tx_77/UCI_CHANGED")[0] != '\0');
 
+	/* Implicit M2 re-enable: upstream ZWRT omits ZMESH_SET_DISABLED when enabling */
+	{
+		struct zmesh_intent_ir en_intent;
+		char net_old[256], net_bak[256], sock_old[256], sock_bak[256];
+
+		write_rel("/etc/config/wireless",
+			  "config wifi-device 'wifi1'\n"
+			  "\toption type 'qcawificfg80211'\n"
+			  "\toption hwmode '11axg'\n"
+			  "\toption channel '1'\n"
+			  "\toption disabled '1'\n"
+			  "config wifi-iface 'ath1'\n"
+			  "\toption device 'wifi1'\n"
+			  "\toption mode 'ap'\n"
+			  "\toption ifname 'ath1'\n"
+			  "\toption disabled '1'\n", 0644);
+		(void)snprintf(net_old, sizeof(net_old), "%s/sys/class/net/ath1", g_root);
+		(void)snprintf(net_bak, sizeof(net_bak), "%s/tmp/ath1.off", g_root);
+		(void)snprintf(sock_old, sizeof(sock_old), "%s/var/run/hostapd-wifi1/ath1", g_root);
+		(void)snprintf(sock_bak, sizeof(sock_bak), "%s/var/run/hostapd-wifi1/ath1.off", g_root);
+		assert(rename(net_old, net_bak) == 0);
+		(void)rename(sock_old, sock_bak);
+		memset(&en_intent, 0, sizeof(en_intent));
+		en_intent.tx_id = 78U;
+		(void)snprintf(en_intent.ssid, sizeof(en_intent.ssid), "ZMesh-QWRT-Review");
+		(void)snprintf(en_intent.passphrase, sizeof(en_intent.passphrase), "ReviewPass%04u", 78U);
+		en_intent.akm_mask = ZMESH_AKM_PSK2_SAE;
+		en_intent.band_mask = 0x01U;
+		en_intent.radio_cfg.present = true;
+		en_intent.radio_cfg.count = 0U;
+		clear_cmd_log();
+		assert(ops->apply_intent(&en_intent, log_buf, sizeof(log_buf)) == ZMESH_OK);
+		cmds = read_rel_static("/tmp/cmd.log");
+		assert(strstr(cmds, "uci set wireless.wifi1.disabled=0") != NULL);
+		assert(rename(net_bak, net_old) == 0);
+		(void)rename(sock_bak, sock_old);
+	}
+
 	zmesh_qwrt_set_options(false, false, ZMESH_QWRT_DEADMAN_DISABLE, "br-lan");
 	printf("[PASS] T8: review P1-1 UCI_CHANGED + P1-2 radio re-enable via SUB_RADIO_CTRL verified\n");
+}
+
+
+struct qwrt_deauth_srv {
+	int      fd;
+	volatile int stop;
+	bool     reject_tx0;
+	unsigned tx0_cnt;
+	unsigned plain_cnt;
+};
+
+static void *qwrt_deauth_srv_thread(void *arg)
+{
+	struct qwrt_deauth_srv *s = (struct qwrt_deauth_srv *)arg;
+	char buf[256];
+
+	while (!s->stop) {
+		struct pollfd pfd = { .fd = s->fd, .events = POLLIN };
+		struct sockaddr_un peer;
+		socklen_t plen = (socklen_t)sizeof(peer);
+		ssize_t n;
+
+		if (poll(&pfd, 1, 50) <= 0)
+			continue;
+		n = recvfrom(s->fd, buf, sizeof(buf) - 1U, 0, (struct sockaddr *)&peer, &plen);
+		if (n <= 0)
+			continue;
+		buf[n] = '\0';
+		if (strncmp(buf, "DEAUTHENTICATE ", 15U) == 0) {
+			if (strstr(buf, "tx=0") != NULL) {
+				s->tx0_cnt++;
+				if (s->reject_tx0) {
+					(void)sendto(s->fd, "FAIL\n", 5U, 0, (struct sockaddr *)&peer, plen);
+					continue;
+				}
+			} else {
+				s->plain_cnt++;
+			}
+			(void)sendto(s->fd, "OK\n", 3U, 0, (struct sockaddr *)&peer, plen);
+		} else {
+			(void)sendto(s->fd, "OK\n", 3U, 0, (struct sockaddr *)&peer, plen);
+		}
+	}
+	return NULL;
+}
+
+static void test_qwrt_roam_flush_deauth_and_kickmac(void)
+{
+	const struct zmesh_agent_backend_ops *ops = zmesh_agent_backend_qwrt_qcom_ops();
+	uint8_t sta_mac[6] = { 0x46, 0x53, 0x1F, 0x64, 0x65, 0x33 };
+	char sock_dir[256], sock_path[280], log_buf[160];
+	struct sockaddr_un su;
+	struct qwrt_deauth_srv srv;
+	pthread_t th;
+
+	(void)snprintf(sock_dir, sizeof(sock_dir), "%s/var/run/hostapd-wifi0", g_root);
+	(void)mkdir(sock_dir, 0755);
+	(void)snprintf(sock_path, sizeof(sock_path), "%s/ath0", sock_dir);
+	(void)unlink(sock_path);
+
+	memset(&srv, 0, sizeof(srv));
+	srv.fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+	assert(srv.fd >= 0);
+	memset(&su, 0, sizeof(su));
+	su.sun_family = AF_UNIX;
+	assert((size_t)snprintf(su.sun_path, sizeof(su.sun_path), "%s", sock_path) < sizeof(su.sun_path));
+	assert(bind(srv.fd, (struct sockaddr *)&su, (socklen_t)sizeof(su)) == 0);
+	assert(pthread_create(&th, NULL, qwrt_deauth_srv_thread, &srv) == 0);
+
+	clear_cmd_log();
+	assert(ops->flush_sta(sta_mac, "ath0", log_buf, sizeof(log_buf)) == ZMESH_OK);
+	assert(srv.tx0_cnt == 0U && srv.plain_cnt == 1U);
+	assert(strstr(read_rel_static("/tmp/cmd.log"), "cfg80211tool ath0 kickmac 46:53:1f:64:65:33") != NULL);
+
+	srv.stop = 1;
+	pthread_join(th, NULL);
+	close(srv.fd);
+	(void)unlink(sock_path);
+	printf("[PASS] T9: qwrt_roam_flush sends plain DEAUTHENTICATE + cfg80211tool kickmac\n");
 }
 
 int main(void)
@@ -912,6 +1033,7 @@ int main(void)
 	test_failed_apply_then_retry();
 	test_btm_acl_ecm_flush_and_4addr_bsta();
 	test_review_radio_cfg_re_enable_and_2pc();
+	test_qwrt_roam_flush_deauth_and_kickmac();
 
 	/* Clean temporary twin root */
 	(void)snprintf(cleanup_cmd, sizeof(cleanup_cmd), "rm -rf \"%s\"", g_root);
