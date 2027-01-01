@@ -1178,7 +1178,7 @@ static void format_roam_status_json(struct zmeshd_state *st, char *out, size_t o
 		"\"recent_events\":[",
 		(unsigned long long)st->dp.reactive_migrations,
 		(unsigned long long)st->roam_events,
-		(st->dp.npu_fd >= 0 || st->dp.npu_hook != NULL) ? "true" : "false",
+		(st->dp.npu_fd >= 0 || st->dp.ecm_available || st->dp.npu_hook != NULL) ? "true" : "false",
 		(unsigned long long)st->dp.npu_roam_flushes,
 		(unsigned long long)st->dp.npu_flushed_fdb,
 		(unsigned long long)st->dp.npu_flushed_flows,

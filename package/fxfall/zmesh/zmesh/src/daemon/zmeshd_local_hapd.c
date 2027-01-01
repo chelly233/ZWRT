@@ -24,6 +24,8 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <sys/wait.h>
+#include <signal.h>
 
 #if defined(__GNUC__) || defined(__clang__)
 #define ZMESH_NOINLINE __attribute__((noinline))
@@ -1106,6 +1108,49 @@ bool zmeshd_local_hapd_is_recent_assoc(const struct zmeshd_local_hapd *lh,
 	return false;
 }
 
+static ZMESH_NOINLINE bool kick_qsdk_sta_nonblock(const char *ifname, const char *smac)
+{
+	pid_t pid;
+	int st = 0;
+	unsigned waited = 0U;
+
+	if (!ifname || !ifname[0] || !smac || !smac[0] ||
+	    access("/usr/sbin/cfg80211tool", X_OK) != 0)
+		return false;
+	pid = fork();
+	if (pid < 0)
+		return false;
+	if (pid == 0) {
+		int dn = open("/dev/null", O_RDWR);
+		char *argv[5];
+		if (dn >= 0) {
+			(void)dup2(dn, STDIN_FILENO);
+			(void)dup2(dn, STDOUT_FILENO);
+			(void)dup2(dn, STDERR_FILENO);
+			if (dn > 2)
+				(void)close(dn);
+		}
+		for (int fd = 3; fd < 64; ++fd) (void)close(fd);
+		argv[0] = "/usr/sbin/cfg80211tool";
+		argv[1] = (char *)ifname;
+		argv[2] = "kickmac";
+		argv[3] = (char *)smac;
+		argv[4] = NULL;
+		execv(argv[0], argv);
+		_exit(127);
+	}
+	while (waited < 300U) {
+		pid_t r = waitpid(pid, &st, WNOHANG);
+		if (r == pid || r < 0)
+			return (r == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+		(void)poll(NULL, 0, 10);
+		waited += 10U;
+	}
+	(void)kill(pid, SIGKILL);
+	(void)waitpid(pid, &st, 0);
+	return false;
+}
+
 ZMESH_NOINLINE
 zmesh_err_t zmeshd_local_hapd_del_client(struct zmeshd_local_hapd *lh,
 					 const char *opt_ifname,
@@ -1137,6 +1182,10 @@ zmesh_err_t zmeshd_local_hapd_del_client(struct zmeshd_local_hapd *lh,
 		if (hapd_cmd_request(lh, &lh->vaps[i], lh->cmd_buf,
 				     lh->rx_buf, sizeof(lh->rx_buf)) > 0 &&
 		    strncmp(lh->rx_buf, "OK", 2U) == 0) {
+			kicked = true;
+		}
+		if (!lh->vaps[i].is_twin &&
+		    kick_qsdk_sta_nonblock(lh->vaps[i].ifname, smac)) {
 			kicked = true;
 		}
 	}
