@@ -1418,15 +1418,49 @@ function local_wifi_managed(g) {
 /* Radios in uci order, with the band rule of sync-local-wifi.uc: the second 5G radio is 5gh */
 function local_wifi_devices(uci) {
 	const out = [];
-	let seen_5g = false;
 	uci.foreach('wireless', 'wifi-device', (s) => {
-		let band = lc('' + (s.band || ''));
-		if (band != '2g' && band != '5g' && band != '6g')
-			band = (lc('' + (s.hwmode || '')) == '11a' || +(s.channel || 0) >= 36) ? '5g' : '2g';
-		push(out, { name: s['.name'], band: band, subband: (band == '5g' && seen_5g) ? '5gh' : band, sec: s });
-		if (band == '5g')
-			seen_5g = true;
+		const raw_band = lc('' + (s.band || ''));
+		const explicit = (raw_band in [ '2g', '5g', '5gh', '6g' ]);
+		const ch = +(s.channel || 0);
+		let band = raw_band;
+		if (!explicit) {
+			const hw = lc('' + (s.hwmode || ''));
+			band = ((index(hw, 'a') >= 0 && index(hw, 'g') < 0) || ch >= 36) ? '5g' : '2g';
+		}
+		push(out, { name: s['.name'], band: (band == '5gh') ? '5g' : band,
+			subband: band, oband: band, explicit: explicit, ch: ch, sec: s });
 	});
+	/* Same rule as sync-local-wifi: explicit band uses order, inferred uses channel.
+	 * d.band stays the base band (5g) for hardware matching; only subband is 5gh. */
+	let seen_5g = false;
+	for (let d in out) {
+		let sb = d.oband;
+		if (sb == '5g' || sb == '5gh') {
+			if (d.explicit) {
+				if (sb == '5gh')
+					seen_5g = true;
+				else if (seen_5g)
+					sb = '5gh';
+				else
+					seen_5g = true;
+			} else if (sb == '5gh') {
+				seen_5g = true;
+			} else if (d.ch >= 100) {
+				sb = '5gh';
+				seen_5g = true;
+			} else if (d.ch > 0 && d.ch < 100) {
+				sb = '5g';
+				seen_5g = true;
+			} else if (seen_5g) {
+				sb = '5gh';
+			} else {
+				sb = '5g';
+				seen_5g = true;
+			}
+		}
+		d.subband = sb;
+		d.band = (sb == '5gh') ? '5g' : sb;
+	}
 	/* Several radios of one phy on one band: the band does not say whose a channel is */
 	for (let d in out)
 		d.shared = length(filter(out, (o) => o != d && o.band == d.band &&

@@ -139,6 +139,11 @@ zmesh_err_t zmeshd_local_hapd_del_client(struct zmeshd_local_hapd *lh,
 					 const uint8_t opt_bssid[6],
 					 const uint8_t sta_mac[6]);
 
+/* Overlay true QSDK RSSI/rates from `wlanconfig <ifname> list sta` output */
+void zmeshd_local_hapd_overlay_wlanconfig(const char *text,
+					  struct zmesh_client_ir *clients,
+					  size_t count);
+
 /* Encode raw SSID bytes as lowercase hex string (immune to spaces, quotes & UTF-8; FG-ZRM-22) */
 void zmesh_ssid_to_hex(const char *ssid, char *hex_out, size_t hex_cap);
 
