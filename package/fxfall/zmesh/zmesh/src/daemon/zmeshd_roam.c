@@ -632,6 +632,10 @@ void zmeshd_roam_mark_btm_sent(struct zmeshd_roam_engine *eng,
 		e->btm_inflight = true;
 		e->btm_was_hard = is_hard;
 		e->btm_sent_ms  = now_ms;
+		if (dst_al)
+			memcpy(e->btm_target_al, dst_al, 6U);
+		else
+			memset(e->btm_target_al, 0, 6U);
 		if (dst_bssid)
 			memcpy(e->btm_target_bssid, dst_bssid, 6U);
 		if (e->has_rssi)
@@ -668,7 +672,7 @@ void zmeshd_roam_on_btm_report(struct zmeshd_roam_engine *eng,
 		roam_move_done(eng, e, now_ms);
 		zmeshd_roam_push_trace(eng, now_ms, "btm_accept",
 				       sta_mac, e->owner_al, e->bssid,
-				       e->owner_al,
+				       !zmesh_mac_is_zero(e->btm_target_al) ? e->btm_target_al : e->owner_al,
 				       (opt_target_bssid && !zmesh_mac_is_zero(opt_target_bssid)) ?
 				       opt_target_bssid : e->btm_target_bssid,
 				       zmeshd_roam_smoothed_dbm(e));
@@ -780,7 +784,8 @@ void zmeshd_roam_on_datapath_roam(struct zmeshd_roam_engine *eng,
 	roam_move_done(eng, e, now_ms);
 	zmeshd_roam_push_trace(eng, now_ms, "btm_accept",
 			       sta_mac, e->owner_al, e->bssid,
-			       e->owner_al, e->btm_target_bssid,
+			       !zmesh_mac_is_zero(e->btm_target_al) ? e->btm_target_al : e->owner_al,
+			       e->btm_target_bssid,
 			       zmeshd_roam_smoothed_dbm(e));
 }
 

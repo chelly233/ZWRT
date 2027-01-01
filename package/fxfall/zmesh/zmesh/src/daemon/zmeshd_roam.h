@@ -86,6 +86,7 @@ struct zmesh_sta_track_entry {
 	bool     btm_was_hard;
 	bool     btm_from_weak;
 	uint64_t btm_sent_ms;
+	uint8_t  btm_target_al[6];
 	uint8_t  btm_target_bssid[6];
 	/* Anti-ping-pong: previous owner before the latest cross-node roam */
 	uint8_t  prev_owner_al[6];

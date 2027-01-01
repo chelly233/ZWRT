@@ -393,7 +393,7 @@ static void send_fdb_del_one(struct zmeshd_datapath *dp, const uint8_t sta_mac[6
 
 		req.nd.ndm_family  = AF_BRIDGE;
 		req.nd.ndm_ifindex = (int)old_ifindex;
-		req.nd.ndm_state   = NUD_NOARP;
+		req.nd.ndm_state   = (ndm_flags == NTF_SELF) ? 0U : NUD_NOARP;
 		req.nd.ndm_flags   = ndm_flags;
 
 		req.rta.rta_type   = NDA_LLADDR;

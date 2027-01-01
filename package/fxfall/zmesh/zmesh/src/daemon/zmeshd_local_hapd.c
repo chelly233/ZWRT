@@ -82,6 +82,7 @@ static void close_vap_slot(struct zmeshd_hapd_vap *v)
 	v->attached = false;
 	v->is_twin = false;
 	v->pushed_count = 0U;
+	v->nr_boot_pruned = false;
 	v->last_nr_hash = 0U;
 }
 
@@ -858,6 +859,46 @@ zmesh_err_t zmeshd_local_hapd_sync_neighbors(struct zmeshd_local_hapd *lh,
 	if (!v->active || v->cmd_fd < 0)
 		return ZMESH_ERR_IO;
 
+	/* 0. On first sync after (re)start, prune pre-existing stale hostapd neighbors */
+	if (!v->nr_boot_pruned && !v->is_twin) {
+		if (hapd_cmd_request(lh, v, "SHOW_NEIGHBOR",
+				     lh->rx_buf, sizeof(lh->rx_buf)) > 0 &&
+		    strncmp(lh->rx_buf, "FAIL", 4U) != 0) {
+			const char *line = lh->sta_buf;
+			size_t slen = strnlen(lh->rx_buf, sizeof(lh->sta_buf) - 1U);
+
+			memcpy(lh->sta_buf, lh->rx_buf, slen);
+			lh->sta_buf[slen] = '\0';
+			while (*line != '\0') {
+				const char *eol = strchr(line, '\n');
+				uint8_t nbss[6];
+
+				if (parse_mac_prefix(line, nbss)) {
+					bool keep = (!zmesh_mac_is_zero(lh->radios[radio_idx].bssid) &&
+						     memcmp(nbss, lh->radios[radio_idx].bssid, 6U) == 0);
+					for (j = 0U; !keep && entries && j < count && j < ZMESH_MAX_NR_ENTRIES; ++j) {
+						if (memcmp(nbss, entries[j].bssid, 6U) == 0)
+							keep = true;
+					}
+					if (!keep) {
+						zmesh_format_mac(nbss, bmac);
+						(void)snprintf(lh->cmd_buf, sizeof(lh->cmd_buf),
+							       "REMOVE_NEIGHBOR %s", bmac);
+						(void)hapd_cmd_request(lh, v, lh->cmd_buf,
+								       lh->rx_buf, sizeof(lh->rx_buf));
+						lh->nr_remove_calls++;
+						if (!v->active)
+							return ZMESH_ERR_IO;
+					}
+				}
+				if (!eol)
+					break;
+				line = eol + 1;
+			}
+		}
+		v->nr_boot_pruned = true;
+	}
+
 	/* 1. Differential REMOVE_NEIGHBOR for stale / offline BSSIDs (M2-R3) */
 	for (i = 0U; i < v->pushed_count; ++i) {
 		bool still_present = false;
@@ -985,6 +1026,86 @@ zmesh_err_t zmeshd_local_hapd_send_btm(struct zmeshd_local_hapd *lh,
 	return ZMESH_OK;
 }
 
+void zmeshd_local_hapd_note_assoc(struct zmeshd_local_hapd *lh,
+				  const uint8_t sta_mac[6],
+				  const uint8_t bssid[6],
+				  const char *ifname,
+				  uint64_t now_ms)
+{
+	size_t i, slot = ZMESHD_LOCAL_RECENT_ASSOCS, oldest = 0U;
+
+	if (!lh || !sta_mac || zmesh_mac_is_zero(sta_mac))
+		return;
+	for (i = 0U; i < ZMESHD_LOCAL_RECENT_ASSOCS; ++i) {
+		if (lh->recent_assocs[i].used &&
+		    memcmp(lh->recent_assocs[i].mac, sta_mac, 6U) == 0) {
+			slot = i;
+			break;
+		}
+		if (!lh->recent_assocs[i].used && slot == ZMESHD_LOCAL_RECENT_ASSOCS)
+			slot = i;
+		if (lh->recent_assocs[i].assoc_ms < lh->recent_assocs[oldest].assoc_ms)
+			oldest = i;
+	}
+	if (slot == ZMESHD_LOCAL_RECENT_ASSOCS)
+		slot = oldest;
+	lh->recent_assocs[slot].used = true;
+	memcpy(lh->recent_assocs[slot].mac, sta_mac, 6U);
+	if (bssid)
+		memcpy(lh->recent_assocs[slot].bssid, bssid, 6U);
+	else
+		memset(lh->recent_assocs[slot].bssid, 0, 6U);
+	(void)snprintf(lh->recent_assocs[slot].ifname,
+		       sizeof(lh->recent_assocs[slot].ifname),
+		       "%s", ifname ? ifname : "");
+	lh->recent_assocs[slot].assoc_ms = now_ms;
+}
+
+void zmeshd_local_hapd_clear_assoc(struct zmeshd_local_hapd *lh,
+				   const uint8_t sta_mac[6],
+				   const uint8_t opt_bssid[6])
+{
+	size_t i;
+	bool has_bss;
+
+	if (!lh || !sta_mac)
+		return;
+	has_bss = (opt_bssid != NULL && !zmesh_mac_is_zero(opt_bssid));
+	for (i = 0U; i < ZMESHD_LOCAL_RECENT_ASSOCS; ++i) {
+		if (!lh->recent_assocs[i].used)
+			continue;
+		if (memcmp(lh->recent_assocs[i].mac, sta_mac, 6U) != 0)
+			continue;
+		if (has_bss && memcmp(lh->recent_assocs[i].bssid, opt_bssid, 6U) != 0)
+			continue;
+		memset(&lh->recent_assocs[i], 0, sizeof(lh->recent_assocs[i]));
+	}
+}
+
+bool zmeshd_local_hapd_is_recent_assoc(const struct zmeshd_local_hapd *lh,
+				       const uint8_t sta_mac[6],
+				       const char *opt_ifname,
+				       uint64_t now_ms,
+				       uint64_t window_ms)
+{
+	size_t i;
+	bool has_if;
+
+	if (!lh || !sta_mac || zmesh_mac_is_zero(sta_mac))
+		return false;
+	has_if = (opt_ifname != NULL && opt_ifname[0] != '\0');
+	for (i = 0U; i < ZMESHD_LOCAL_RECENT_ASSOCS; ++i) {
+		const struct zmeshd_local_assoc_rec *rec = &lh->recent_assocs[i];
+		if (!rec->used || memcmp(rec->mac, sta_mac, 6U) != 0)
+			continue;
+		if (has_if && strcmp(rec->ifname, opt_ifname) != 0)
+			continue;
+		if (now_ms >= rec->assoc_ms && now_ms - rec->assoc_ms < window_ms)
+			return true;
+	}
+	return false;
+}
+
 ZMESH_NOINLINE
 zmesh_err_t zmeshd_local_hapd_del_client(struct zmeshd_local_hapd *lh,
 					 const char *opt_ifname,
@@ -1020,6 +1141,7 @@ zmesh_err_t zmeshd_local_hapd_del_client(struct zmeshd_local_hapd *lh,
 		}
 	}
 
+	zmeshd_local_hapd_clear_assoc(lh, sta_mac, has_bss ? opt_bssid : NULL);
 	while (c < lh->client_count) {
 		if (memcmp(lh->clients[c].mac, sta_mac, 6U) == 0 &&
 		    (!has_bss || memcmp(lh->clients[c].bssid, opt_bssid, 6U) == 0)) {
