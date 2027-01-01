@@ -123,6 +123,15 @@ An agent may append one `EXT_STA_CAPS` TLV with zero flags. Its payload has one 
 | 23 | `0x00800000` | `ZMESH_EXT_CAP_AC_PORT_VLAN` | v3.1 Enterprise AC switch port VLAN (`0x15`) |
 | 24 | `0x01000000` | `ZMESH_EXT_CAP_AC_RATELIMIT` | v3.1 Enterprise AC L2 VAP/node `tc` rate limit (`0x16`) |
 | 25 | `0x02000000` | `ZMESH_EXT_CAP_AC_WIDS` | v3.1 Enterprise AC passive WIDS rogue AP report (`0x17`) |
+| 27 | `0x08000000` | `ZMESH_EXT_CAP_STA_BTM_KNOWN` | `STA_CAPS` (`0x20`) bit 6 (`0x40`): explicit 802.11v BTM capability-known indicator |
+
+`ZMESH_EXT_SUB_STA_CAPS` (`0x20`, flags `0`) carries one byte per single-BSSID
+TLV `0x96` in wire order: bits 0..2 Wi-Fi generation (`0` or `4..7`), bit 3
+(`0x08`) RRM, bit 4 (`0x10`) BTM, bit 6 (`0x40`) `ZMESH_STA_BTM_KNOWN`
+(emitted only when the controller advertises `ZMESH_EXT_CAP_STA_BTM_KNOWN`,
+confirming octet 2 of `extended_capabilities` was present and valid so a zero
+BTM bit means explicitly unsupported rather than missing/unreported). Bits 5
+and 7 are reserved on this branch.
 
 ### 3.1 `EXT_INTENT_DELTA` Optional Per-Band Section (split-band)
 

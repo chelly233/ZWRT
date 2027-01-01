@@ -534,16 +534,23 @@ static void poll_one_vap_status(struct zmeshd_local_hapd *lh, size_t slot)
 		       (unsigned)r->bw_mhz);
 }
 
-static bool parse_ext_capab_btm(const char *hex)
+bool zmeshd_local_hapd_parse_ext_capab_btm(const char *hex, bool *known_out)
 {
 	/* IEEE 802.11 Extended Capabilities octet 3 (0-indexed byte 2) bit 3 (0x08) = BSS Transition */
 	char b2[3];
 	unsigned val;
+	size_t i;
 
+	if (known_out)
+		*known_out = false;
 	if (!hex || strlen(hex) < 6U)
 		return false;
-	if (!isxdigit((unsigned char)hex[4]) || !isxdigit((unsigned char)hex[5]))
-		return false;
+	for (i = 0U; i < 6U; ++i) {
+		if (!isxdigit((unsigned char)hex[i]))
+			return false;
+	}
+	if (known_out)
+		*known_out = true;
 	b2[0] = hex[4];
 	b2[1] = hex[5];
 	b2[2] = '\0';
@@ -600,8 +607,7 @@ static bool parse_one_sta_block(const struct zmesh_radio_ir *r,
 				       strstr(line, "[VHT]") ? "11ac" :
 				       strstr(line, "[HT]") ? "11n" : "");
 		} else if (strncmp(line, "ext_capab=", 10U) == 0) {
-			cli_out->btm_capable = parse_ext_capab_btm(line + 10U);
-			cli_out->btm_cap_known = true;
+			cli_out->btm_capable = zmeshd_local_hapd_parse_ext_capab_btm(line + 10U, &cli_out->btm_cap_known);
 		} else if (strncmp(line, "rrm_caps=", 9U) == 0) {
 			cli_out->rrm_capable = true;
 		}

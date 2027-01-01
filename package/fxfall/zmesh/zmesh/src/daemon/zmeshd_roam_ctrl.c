@@ -363,11 +363,14 @@ ZMESHD_FUNC void zmeshd_report_client(struct zmeshd_state *st, const uint8_t nod
 	    !matches_extra_bss(&st->node_ext[idx], slot, reported_bssid))))
 		metric_caps = 0U;
 
-	if (metric_caps) {
-		/* STA_CAPS TLV from zmesh_ext/remote agents: this is a positive
-		 * capability report, including a zero 802.11v bit. */
+	if (metric_caps & ZMESH_STA_BTM) {
+		/* Positive 802.11v support from STA_CAPS (also compatible with legacy agents). */
 		clean_cli.btm_cap_known = true;
-		clean_cli.btm_capable = (metric_caps & ZMESH_STA_BTM) != 0U;
+		clean_cli.btm_capable = true;
+	} else if (metric_caps & ZMESH_STA_BTM_KNOWN) {
+		/* Agent explicitly confirmed extended_capabilities lacked BTM bit. */
+		clean_cli.btm_cap_known = true;
+		clean_cli.btm_capable = false;
 	}
 
 	if (slot) {

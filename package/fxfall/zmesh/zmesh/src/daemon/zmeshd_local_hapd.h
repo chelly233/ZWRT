@@ -150,6 +150,8 @@ void zmeshd_local_hapd_note_assoc(struct zmeshd_local_hapd *lh,
 				  const uint8_t bssid[6],
 				  const char *ifname,
 				  uint64_t now_ms);
+bool zmeshd_local_hapd_parse_ext_capab_btm(const char *hex, bool *known_out);
+
 void zmeshd_local_hapd_clear_assoc(struct zmeshd_local_hapd *lh,
 				   const uint8_t sta_mac[6],
 				   const uint8_t opt_bssid[6]);
