@@ -199,7 +199,11 @@ static void test_station_caps(void)
 	tl.items[2] = (struct zmesh_tlv_span){ ZMESH_TLV_VENDOR_SPECIFIC, sizeof(ext), ext };
 	parse_sta_link_metrics_tlvs(st, 0, &tl);
 	assert(st->node_client_cnt[0] == 2U && rs[0].metric_caps == 0x0DU && rs[1].metric_caps == 0x16U);
-	assert(!rs[0].info.rrm_capable && !rs[1].info.btm_capable && !st->roam_events);
+	/* STA_CAPS 11v state feeds the roam tracker (cap_flags) but must not
+	 * leak into the stored display records. */
+	assert(!rs[0].info.rrm_capable && !rs[0].info.btm_cap_known && !rs[0].info.btm_capable &&
+	       !rs[1].info.rrm_capable && !rs[1].info.btm_cap_known && !rs[1].info.btm_capable &&
+	       !st->roam_events);
 	assert(append_node_clients_json(rs, 2U, zmesh_mono_ms(), g_js, sizeof(g_js), &pos));
 	assert(strstr(g_js, "\"wifi_gen\":5,\"kv_11k\":true,\"kv_11v\":false") &&
 	       strstr(g_js, "\"wifi_gen\":6,\"kv_11k\":false,\"kv_11v\":true"));

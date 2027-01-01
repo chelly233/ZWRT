@@ -259,8 +259,17 @@ zmeshd_roam_observe_sta(struct zmeshd_roam_engine *eng,
 	band = parse_band_idx(cli->band);
 	if (cli->band[0] && band >= 1U)
 		e->cap_flags |= ZMESH_STA_CAP_DUAL_BAND;
-	if (cli->btm_capable)
+	if (cli->btm_cap_known) {
+		/* Positive capability report: known-supported or known-unsupported.
+		 * Do not leave a stale BTM bit when a later report says unsupported. */
+		e->cap_flags |= ZMESH_STA_CAP_BTM_KNOWN;
+		if (cli->btm_capable)
+			e->cap_flags |= ZMESH_STA_CAP_BTM;
+		else
+			e->cap_flags &= (uint8_t)~ZMESH_STA_CAP_BTM;
+	} else if (cli->btm_capable) {
 		e->cap_flags |= ZMESH_STA_CAP_BTM;
+	}
 	if (cli->rrm_capable)
 		e->cap_flags |= ZMESH_STA_CAP_RRM;
 
@@ -1131,6 +1140,15 @@ static bool evaluate_one_sta_plan(const struct zmeshd_roam_engine *eng,
 		  (cur_rssi <= -84) &&
 		  (e->critical_low_since_ms != 0ULL) &&
 		  (now_ms >= e->critical_low_since_ms + ZMESH_ROAM_HARD_DWELL_MS);
+
+	/* Soft BTM (disassoc_imminent=0) to a STA positively known not to support
+	 * 802.11v BSS Transition is pointless: the client rejects it and only
+	 * steering counters grow. Unknown capability (old agents without
+	 * STA_CAPS) must not block normal steering; hard BTM and pin moves stay. */
+	if (!is_hard && !pin_move &&
+	    (e->cap_flags & ZMESH_STA_CAP_BTM_KNOWN) != 0U &&
+	    (e->cap_flags & ZMESH_STA_CAP_BTM) == 0U)
+		return false;
 
 	memset(plan_out, 0, sizeof(*plan_out));
 	plan_out->src_slot         = cur->slot;

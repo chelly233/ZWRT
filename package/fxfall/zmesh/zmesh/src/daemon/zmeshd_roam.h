@@ -53,6 +53,7 @@ extern "C" {
 #define ZMESH_STA_CAP_DUAL_BAND      (1U << 0) /* Ever associated on 5G/6G */
 #define ZMESH_STA_CAP_BTM            (1U << 1) /* 802.11v BSS Transition capable */
 #define ZMESH_STA_CAP_RRM            (1U << 2) /* 802.11k RRM capable */
+#define ZMESH_STA_CAP_BTM_KNOWN      (1U << 3) /* 802.11v BTM capability known (IE or STA_CAPS) */
 
 struct zmesh_sta_track_entry {
 	bool     used;

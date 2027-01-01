@@ -598,6 +598,7 @@ static bool parse_one_sta_block(const struct zmesh_radio_ir *r,
 				       strstr(line, "[HT]") ? "11n" : "");
 		} else if (strncmp(line, "ext_capab=", 10U) == 0) {
 			cli_out->btm_capable = parse_ext_capab_btm(line + 10U);
+			cli_out->btm_cap_known = true;
 		} else if (strncmp(line, "rrm_caps=", 9U) == 0) {
 			cli_out->rrm_capable = true;
 		}

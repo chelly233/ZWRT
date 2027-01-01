@@ -357,6 +357,13 @@ ZMESHD_FUNC void zmeshd_report_client(struct zmeshd_state *st, const uint8_t nod
 	    !matches_extra_bss(&st->node_ext[idx], slot, reported_bssid))))
 		metric_caps = 0U;
 
+	if (metric_caps) {
+		/* STA_CAPS TLV from zmesh_ext/remote agents: this is a positive
+		 * capability report, including a zero 802.11v bit. */
+		clean_cli.btm_cap_known = true;
+		clean_cli.btm_capable = (metric_caps & ZMESH_STA_BTM) != 0U;
+	}
+
 	if (slot) {
 		struct zmesh_client_ir *dst = &slot->info;
 		struct zmesh_sta_track_entry *tr =
@@ -481,6 +488,11 @@ ZMESHD_FUNC void zmeshd_report_client(struct zmeshd_state *st, const uint8_t nod
 
 	memset(slot, 0, sizeof(*slot));
 	slot->info = *cli;
+	/* btm_cap_known/btm_capable from STA_CAPS are transient inputs for the
+	 * roam tracker (cap_flags); the stored client keeps the legacy view and
+	 * the display reads metric_caps. */
+	slot->info.btm_cap_known = false;
+	slot->info.btm_capable = false;
 	{
 		int8_t san = zmesh_sanitize_rssi_dbm((int)cli->signal_dbm,
 						     (int)st->nodes[idx].rssi_offset_db);
