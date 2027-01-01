@@ -436,6 +436,30 @@ static void test_sta_telemetry_parser(void)
 	assert(zmesh_qwrt_calibrate_rssi(38, false) == -57); /* 38 - 95 = -57 dBm */
 	assert(zmesh_qwrt_rssi_to_rcpi(-57) == 106U);
 
+	/* Unit-check STA_CAPS inputs parsed from wlanconfig: mode string and
+	 * the continuation capability line ("BRP BRA BRT" = 11k beacon reports). */
+	{
+		static const char wl_txt[] =
+			"ADDR               AID CHAN TXRATE RXRATE RSSI MINRSSI MAXRSSI IDLE  TXSEQ  RXSEQ  CAPS XCAPS ACAPS     ERP    STATE MAXRATE(DOT11) HTCAPS   VHTCAPS ASSOCTIME    IEs   MODE RXNSS TXNSS                   PSMODE\n"
+			"3c:06:30:4e:98:2f    1  161 1201M   1201M  -56     -59     -52    0      0   65535   EPR   BOI NULL    0          b        1201000            AWPS              gG 00:32:26     RSN WME IEEE80211_MODE_11AXA_HE80  2 2   1  \n"
+			"      LM BRP BRA BRT \n"
+			" RSSI is combined over chains in dBm\n"
+			"4c:c6:4c:9d:9e:b5    2  161  81M    108M  -77     -81     -74    1      0   65535  EPsR     E NULL    0          b         150000            WPSM           2gGsS 00:24:26     RSN WME IEEE80211_MODE_11NA_HT40  1 1   0  \n"
+			"      \n";
+		struct zmesh_sta_metric_ir caps_st[4];
+		const uint8_t caps_bss[6] = { 0x02, 0, 0, 0, 0, 0x54 };
+		size_t ccnt;
+
+		ccnt = zmesh_qwrt_parse_wlanconfig_sta(wl_txt, "wl0", caps_bss, 1U,
+						      caps_st, 4U);
+		assert(ccnt == 2U);
+		assert(caps_st[0].wifi_gen == 6U && caps_st[0].rrm_capable);
+		assert(caps_st[0].btm_capable == false); /* filled from hostapd STA dump */
+		assert(caps_st[0].tx_mbps == 1201U && caps_st[0].rssi_dbm == -56);
+		assert(caps_st[1].wifi_gen == 4U && !caps_st[1].rrm_capable);
+		assert(caps_st[1].tx_mbps == 81U && caps_st[1].rx_mbps == 108U);
+	}
+
 	assert(ops->collect_stas(stas, 16U, &scnt) == ZMESH_OK);
 	assert(scnt == 3U);
 
@@ -828,6 +852,52 @@ static void test_btm_acl_ecm_flush_and_4addr_bsta(void)
 	printf("[PASS] T7: 802.11v BTM + wifitool fallback, 0x8016 ACL, NSS/ECM defunct_all & 4addr bSTA verified\n");
 }
 
+/* External review regression: P1-1 (2PC UCI_CHANGED on radio_cfg) and
+ * P1-2 (SUB_RADIO_CTRL disabled=false must re-enable, not only disable). */
+static void test_review_radio_cfg_re_enable_and_2pc(void)
+{
+	const struct zmesh_agent_backend_ops *ops = zmesh_agent_backend_qwrt_qcom_ops();
+	struct zmesh_intent_ir intent;
+	char log_buf[160];
+	const char *cmds;
+
+	{
+		char p[256];
+
+		(void)snprintf(p, sizeof(p), "%s/tmp/force_uci_commit_fail", g_root);
+		(void)unlink(p); /* T4 left the forced UCI commit failure armed */
+	}
+	zmesh_qwrt_set_options(false, true, ZMESH_QWRT_DEADMAN_DISABLE, "br-lan");
+	memset(&intent, 0, sizeof(intent));
+	intent.tx_id = 77U;
+	(void)snprintf(intent.ssid, sizeof(intent.ssid), "ZMesh-QWRT-Review");
+	(void)snprintf(intent.passphrase, sizeof(intent.passphrase), "ReviewPass%04u", 77U);
+	intent.akm_mask = ZMESH_AKM_PSK2_SAE;
+	assert(ops->apply_intent(&intent, log_buf, sizeof(log_buf)) == ZMESH_OK);
+
+	/* apply_intent already created tx_77/UCI_CHANGED: drop the marker so the
+	 * radio_cfg path below must re-create it through mark_tx_uci_changed(). */
+	{
+		char p[256];
+
+		(void)snprintf(p, sizeof(p), "%s/tmp/zmesh-agent/tx_77/UCI_CHANGED", g_root);
+		(void)unlink(p);
+	}
+	assert(read_rel_static("/tmp/zmesh-agent/tx_77/UCI_CHANGED")[0] == '\0');
+
+	clear_cmd_log();
+	assert(ops->apply_radio_cfg(0U, 0U, 0, NULL, false,
+				    log_buf, sizeof(log_buf)) == ZMESH_OK);
+	cmds = read_rel_static("/tmp/cmd.log");
+	assert(strstr(cmds, "uci set wireless.") != NULL &&
+	       strstr(cmds, ".disabled=0") != NULL);
+	assert(strstr(cmds, "uci commit wireless") != NULL);
+	assert(read_rel_static("/tmp/zmesh-agent/tx_77/UCI_CHANGED")[0] != '\0');
+
+	zmesh_qwrt_set_options(false, false, ZMESH_QWRT_DEADMAN_DISABLE, "br-lan");
+	printf("[PASS] T8: review P1-1 UCI_CHANGED + P1-2 radio re-enable via SUB_RADIO_CTRL verified\n");
+}
+
 int main(void)
 {
 	char cleanup_cmd[224];
@@ -841,6 +911,7 @@ int main(void)
 	test_real_detached_2pc_deadman();
 	test_failed_apply_then_retry();
 	test_btm_acl_ecm_flush_and_4addr_bsta();
+	test_review_radio_cfg_re_enable_and_2pc();
 
 	/* Clean temporary twin root */
 	(void)snprintf(cleanup_cmd, sizeof(cleanup_cmd), "rm -rf \"%s\"", g_root);
