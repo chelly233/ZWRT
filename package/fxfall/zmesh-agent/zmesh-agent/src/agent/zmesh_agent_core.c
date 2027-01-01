@@ -1615,6 +1615,7 @@ zmesh_err_t zmesh_agent_handle_cmdu(struct zmesh_agent_ctx *ag,
 	struct zmesh_tlv_index *tlvs;
 	struct zmesh_ext_caps_msg ext;
 	uint64_t now_ms;
+	bool pin_was_stale;
 	zmesh_err_t rc;
 
 	if (reply_len)
@@ -1629,6 +1630,7 @@ zmesh_err_t zmesh_agent_handle_cmdu(struct zmesh_agent_ctx *ag,
 
 	now_ms = zmesh_mono_ms();
 	ag->rx_frames++;
+	pin_was_stale = ag->controller_pin_stale;
 	/* With a pairing key, vendor frames count only once their HMAC is verified */
 	if (hdr.msg_type != ZMESH_CMDU_VENDOR_SPECIFIC || ag->ext_psk_len == 0U)
 		note_controller_alive(ag, src_mac, now_ms);
@@ -1694,6 +1696,8 @@ zmesh_err_t zmesh_agent_handle_cmdu(struct zmesh_agent_ctx *ag,
 	if (hdr.msg_type == ZMESH_CMDU_AP_AUTOCFG_RESP) {
 		if (pin_blocks(ag, src_mac))
 			return ZMESH_ERR_AUTH;
+		if (pin_was_stale)
+			ag->controller_ext_caps = 0U;
 		pin_controller(ag, src_mac, now_ms);
 		check_peer_ext_upgrade(ag, src_mac, tlvs);
 #ifndef ZMESH_NO_WSC

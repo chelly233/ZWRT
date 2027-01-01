@@ -644,37 +644,40 @@ uci.foreach('wireless', 'wifi-device', (s) => {
 			band = '2g';
 	}
 	push(radios, { name, band, oband: band, explicit, ch, sec: s });
-	/* Recompute 5G low/high over all radios seen so far (last push sees all):
-	 * explicit "band" keeps the historical order rule; inferred 5G uses the
-	 * channel (>=100 = 5gh, <100 = 5g), with order as fallback. */
-	let seen_5g = false;
-	for (let r in radios) {
-		r.band = r.oband;
-		if (r.band != '5g' && r.band != '5gh')
-			continue;
-		if (r.explicit) {
-			if (r.band == '5gh')
-				seen_5g = true;
-			else if (seen_5g)
-				r.band = '5gh';
-			else
-				seen_5g = true;
-		} else if (r.band == '5gh') {
-			seen_5g = true;
-		} else if (r.ch >= 100) {
-			r.band = '5gh';
-			seen_5g = true;
-		} else if (r.ch > 0 && r.ch < 100) {
-			r.band = '5g';
-			seen_5g = true;
-		} else if (seen_5g) {
-			r.band = '5gh';
-		} else {
-			r.band = '5g';
-			seen_5g = true;
-		}
-	}
 });
+/* Explicit "band" keeps the historical order rule; inferred 5G keeps '5g' when
+ * only one 5G radio exists, and splits low/high (>=100 = 5gh) when multiple exist. */
+const count_5g = length(filter(radios, (r) => r.oband == '5g' || r.oband == '5gh'));
+let seen_5g = false;
+for (let r in radios) {
+	r.band = r.oband;
+	if (r.band != '5g' && r.band != '5gh')
+		continue;
+	if (r.explicit) {
+		if (r.band == '5gh')
+			seen_5g = true;
+		else if (seen_5g)
+			r.band = '5gh';
+		else
+			seen_5g = true;
+	} else if (count_5g <= 1) {
+		r.band = '5g';
+		seen_5g = true;
+	} else if (r.band == '5gh') {
+		seen_5g = true;
+	} else if (r.ch >= 100) {
+		r.band = '5gh';
+		seen_5g = true;
+	} else if (r.ch > 0 && r.ch < 100) {
+		r.band = '5g';
+		seen_5g = true;
+	} else if (seen_5g) {
+		r.band = '5gh';
+	} else {
+		r.band = '5g';
+		seen_5g = true;
+	}
+}
 
 /* Several radios of one phy on one band: the band does not say whose a channel is */
 const base_band = (b) => (b == '5gh') ? '5g' : b;

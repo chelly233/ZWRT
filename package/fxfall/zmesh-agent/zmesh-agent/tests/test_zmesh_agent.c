@@ -1232,6 +1232,34 @@ static void test_sta_ft_caps_negotiation(void)
 		}
 	}
 
+	/* Same-MAC stale-pin renegotiation without EXT_CAPS clears old capabilities */
+	zmesh_agent_expire_controller_pin(&ag);
+	zmesh_cmdu_init(&w, cmd, sizeof(cmd), ZMESH_CMDU_AP_AUTOCFG_RESP, 30U, ZMESH_1905_FLAG_LAST_FRAG);
+	assert(zmesh_cmdu_finish(&w, &cmd_len) == ZMESH_OK);
+	assert(zmesh_agent_handle_cmdu(&ag, ctrl_a, cmd, cmd_len, rep, sizeof(rep), &rep_len) == ZMESH_OK);
+	assert(ag.controller_ext_caps == 0U);
+	zmesh_cmdu_init(&w, cmd, sizeof(cmd), ZMESH_CMDU_ASSOC_STA_METRICS_Q, 31U, ZMESH_1905_FLAG_LAST_FRAG);
+	assert(zmesh_cmdu_finish(&w, &cmd_len) == ZMESH_OK);
+	assert(zmesh_agent_handle_cmdu(&ag, ctrl_a, cmd, cmd_len, rep, sizeof(rep), &rep_len) == ZMESH_OK);
+	assert(zmesh_cmdu_parse(rep, rep_len, &hdr, &tl) == ZMESH_OK);
+	cap_p = zmesh_ext_find_sub(&tl, ZMESH_EXT_SUB_STA_CAPS, NULL, &plen);
+	assert(cap_p && plen == 1U && cap_p[0] == 0x1EU);
+	zmesh_cmdu_init(&w, cmd, sizeof(cmd), ZMESH_CMDU_AP_METRICS_QUERY, 32U, ZMESH_1905_FLAG_LAST_FRAG);
+	assert(zmesh_cmdu_finish(&w, &cmd_len) == ZMESH_OK);
+	assert(zmesh_agent_handle_cmdu(&ag, ctrl_a, cmd, cmd_len, rep, sizeof(rep), &rep_len) == ZMESH_OK);
+	assert(zmesh_cmdu_parse(rep, rep_len, &hdr, &tl) == ZMESH_OK);
+	cap_p = zmesh_ext_find_sub(&tl, ZMESH_EXT_SUB_STA_CAPS, NULL, &plen);
+	assert(cap_p && plen == 1U && cap_p[0] == 0x1EU);
+
+	/* Re-negotiate Controller A with STA_FT, then verify Controller B takeover */
+	memset(&ec, 0, sizeof(ec));
+	ec.caps_bitmap = ZMESH_EXT_CAP_CONTROLLER_READY | ZMESH_EXT_CAP_STA_FT;
+	ec.proto_mode = ZMESH_PROTO_MODE_ZMESH_EXT;
+	zmesh_cmdu_init(&w, cmd, sizeof(cmd), ZMESH_CMDU_AP_AUTOCFG_RESP, 33U, ZMESH_1905_FLAG_LAST_FRAG);
+	assert(zmesh_ext_put_caps(&w, &ec, 0U) == ZMESH_OK && zmesh_cmdu_finish(&w, &cmd_len) == ZMESH_OK);
+	assert(zmesh_agent_handle_cmdu(&ag, ctrl_a, cmd, cmd_len, rep, sizeof(rep), &rep_len) == ZMESH_OK);
+	assert((ag.controller_ext_caps & ZMESH_EXT_CAP_STA_FT) != 0U);
+
 	/* Stale pin takeover by Controller B without STA_FT clears controller_ext_caps */
 	zmesh_agent_expire_controller_pin(&ag);
 	memset(&ec, 0, sizeof(ec));

@@ -1430,8 +1430,9 @@ function local_wifi_devices(uci) {
 		push(out, { name: s['.name'], band: (band == '5gh') ? '5g' : band,
 			subband: band, oband: band, explicit: explicit, ch: ch, sec: s });
 	});
-	/* Same rule as sync-local-wifi: explicit band uses order, inferred uses channel.
-	 * d.band stays the base band (5g) for hardware matching; only subband is 5gh. */
+	/* Same rule as sync-local-wifi: explicit band uses order; inferred 5G stays 5g
+	 * when unique, else uses channel (>=100 = 5gh). d.band stays the base band (5g). */
+	const count_5g = length(filter(out, (d) => d.oband == '5g' || d.oband == '5gh'));
 	let seen_5g = false;
 	for (let d in out) {
 		let sb = d.oband;
@@ -1443,6 +1444,9 @@ function local_wifi_devices(uci) {
 					sb = '5gh';
 				else
 					seen_5g = true;
+			} else if (count_5g <= 1) {
+				sb = '5g';
+				seen_5g = true;
 			} else if (sb == '5gh') {
 				seen_5g = true;
 			} else if (d.ch >= 100) {
@@ -1709,7 +1713,8 @@ function match_local_radio_row(radios, if_rows, ifname, parent_dev, band_key, ch
 	const mapped = length(ifname) ? (if_rows[ifname] || if_rows[replace(ifname, /[-.]link[0-9]+$/, '')]) : null;
 	if (length(mapped) == 1)
 		return mapped[0];
-	const want_sub = (band_key == '5g' && ch > 0) ? ((ch >= 100) ? '5gh' : '5g') : band_key;
+	const has_5gh = length(filter(radios, (r) => r.subband == '5gh')) > 0;
+	const want_sub = (band_key == '5g' && ch > 0 && has_5gh) ? ((ch >= 100) ? '5gh' : '5g') : band_key;
 	const pool = mapped || radios;
 	return filter(pool, (r) => r.subband == want_sub && !r.disabled && !r.live)[0] ||
 	       filter(pool, (r) => r.subband == want_sub && !r.live)[0] ||

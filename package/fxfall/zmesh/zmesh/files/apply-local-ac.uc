@@ -455,7 +455,7 @@ for (let vk in sort(keys(vap_vid_info), (a, b) => int(a) - int(b))) {
 
 /* Discover wifi-device sections & assign band bits (1=2G, 2=5G, 4=5GH, 8=6G).
  * Keep the same band rule as sync-local-wifi.uc and luci.zmesh: explicit band
- * uses order, inferred 5G uses channel (>=100 = 5gh, <100 = 5g). */
+ * uses order; inferred 5G stays 5g when unique, else uses channel (>=100 = 5gh). */
 let radios = [];
 ctx.foreach('wireless', 'wifi-device', function(s) {
 	let band_str = lc(s.band || '');
@@ -474,6 +474,7 @@ ctx.foreach('wireless', 'wifi-device', function(s) {
 		ch: ch
 	});
 });
+const count_5g = length(filter(radios, (r) => r.oband == '5g' || r.oband == '5gh'));
 let seen_5g = false;
 for (let r in radios) {
 	let sb = r.oband;
@@ -485,6 +486,9 @@ for (let r in radios) {
 				sb = '5gh';
 			else
 				seen_5g = true;
+		} else if (count_5g <= 1) {
+			sb = '5g';
+			seen_5g = true;
 		} else if (sb == '5gh') {
 			seen_5g = true;
 		} else if (r.ch >= 100) {

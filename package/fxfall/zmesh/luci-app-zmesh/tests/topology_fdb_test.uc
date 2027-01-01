@@ -30,7 +30,7 @@ code = replace(code, 'function build_topology_nodes(',
 	'function read_local_ports() { return global.__port_info; }\n' +
 	'function build_topology_nodes(');
 code = replace(code, "return { 'luci.zmesh': methods };",
-	"global.__topo = build_topology_nodes;\nglobal.__read_lw_orig = read_local_wireless_orig;\nglobal.__match_radio = match_local_radio_row;\nreturn { 'luci.zmesh': methods };");
+	"global.__topo = build_topology_nodes;\nglobal.__read_lw_orig = read_local_wireless_orig;\nglobal.__match_radio = match_local_radio_row;\nglobal.__local_devs = local_wifi_devices;\nreturn { 'luci.zmesh': methods };");
 
 global.__pipe = (cmd) => {
 	const m = match(cmd, /^iw dev (\S+) station dump/);
@@ -127,6 +127,32 @@ function run_topo(fdb, net_maps, raw_nodes, opts) {
 		{ wifi_clients: [ { mac: CLI1, conn_type: 'wifi', wifi_gen: 5, kv_11k: false, kv_11v: true, kv_11r: false } ] });
 	check(!length(local[NODE_A]) && local.ctrl[0].wifi_gen === 5 && local.ctrl[0].kv_11k === false &&
 	      local.ctrl[0].kv_11v === true && local.ctrl[0].kv_11r === false, 'local station takes precedence over a stale remote copy');
+}
+
+/* Single inferred 5G radio (no band, hwmode=11a, ch=149) stays 5g; dual inferred 5G splits 5gh/5g */
+{
+	const mk_uci = (devs) => ({
+		load: () => true,
+		get: () => null,
+		foreach: (pkg, typ, fn) => {
+			if (pkg == 'wireless' && typ == 'wifi-device')
+				for (let d in devs) fn(d);
+		}
+	});
+	const single = global.__local_devs(mk_uci([
+		{ '.name': 'wifi0', type: 'qcawificfg80211', hwmode: '11a', channel: '149' }
+	]));
+	check(length(single) == 1 && single[0].band == '5g' && single[0].subband == '5g',
+	      'single inferred 5G ch=149 without band stays 5g');
+	const dual = global.__local_devs(mk_uci([
+		{ '.name': 'wifi1', type: 'qcawificfg80211', hwmode: '11a', channel: '149' },
+		{ '.name': 'wifi2', type: 'qcawificfg80211', hwmode: '11a', channel: '36' }
+	]));
+	check(dual[0].subband == '5gh' && dual[1].subband == '5g',
+	      'dual inferred 5G splits ch=149 as 5gh and ch=36 as 5g');
+	const single_row = [ { section: 'wifi0', band: '5g', subband: '5g', disabled: false, live: false } ];
+	check(global.__match_radio(single_row, {}, 'ath0', '', '5g', 149)?.section == 'wifi0',
+	      'match_local_radio_row keeps single 5g ch=149 on 5g row');
 }
 
 /* Multi-5G radio match and local_hapd fallback when hostapd.* ubus objects are absent */
